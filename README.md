@@ -52,6 +52,8 @@ const submit = (order: Order) =>
 
 Every event has `event`, `outcome` (`ok`, `refused`, `failed` or `interrupted`) and `duration_ms`. Name events `<thing>.<action>` and fields in snake_case. Put the domain's own answer in `result`.
 
+Two kinds of name are lost on the way to a reader. The container log driver writes its own `source` over yours, so say where an answer came from in another name, such as `answered_from`. The SigNoz MCP server hides the value of any field named after a credential: a `token`, `session`, `secret`, `password` or `auth`.
+
 ## Export
 
 ```ts
