@@ -73,13 +73,13 @@ test("a refusal, a bug and an unknown path each say so, never the path or messag
   expect(Bun.inspect(lines)).not.toContain("example.test");
 });
 
-test("a quiet request that goes well is a trace still", async () => {
+test("a quiet request that goes well is one span still", async () => {
   const { lines, spans } = await asked(routes, ["/health"], {
     quiet: () => true,
   });
   expect(lines).toEqual([]);
-  expect(spans.some(({ kind }) => kind === "server")).toBe(true);
-  expect(spans.map(({ name }) => name)).toContain("probe");
+  expect(spans.map(({ kind }) => kind)).toContain("server");
+  expect(spans.map(({ name }) => name)).not.toContain("probe");
 });
 
 test("an untraced one is a line and a trace only when something went wrong", async () => {

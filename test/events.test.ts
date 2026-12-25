@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { Cause, Clock, Deferred, Effect, Exit, Fiber } from "effect";
 import { SqlError } from "effect/sql";
+import { TestClock } from "effect/testing";
 import * as WideEvent from "../src/index.ts";
 import { run, watching } from "../src/testing.ts";
 
@@ -247,11 +248,65 @@ describe("loop passes", () => {
     expect(spans).toEqual([]);
   });
 
-  test("an idle pass of a thousand spans is still idle", async () => {
-    const { spans } = await looped(
-      Effect.void.pipe(Effect.withSpan("step"), Effect.repeat({ times: 999 })),
+  test("a pass that did something and went well is one line and one span", async () => {
+    const { lines, spans } = await looped(
+      Effect.void.pipe(
+        Effect.withSpan("sql.execute"),
+        Effect.andThen(WideEvent.count("rows_changed", 2)),
+      ),
     );
-    expect(spans.length).toBe(0);
+    expect(lines.length).toBe(3);
+    expect(spans.map(({ name }) => name)).toEqual([
+      "Loop.reservations",
+      "Loop.reservations",
+      "Loop.reservations",
+    ]);
+    expect(lines[0]).toMatchObject({ span_id: spans[0]?.spanId });
+  });
+
+  test("one that failed at a step, or was slow, is exported with its steps", async () => {
+    const step = Effect.void.pipe(Effect.withSpan("sql.execute"));
+    const failed = await looped(
+      step.pipe(Effect.andThen(WideEvent.failed("a row was skipped"))),
+    );
+    const slow = await run(
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make();
+        yield* step.pipe(
+          Effect.andThen(clock.adjust("10 seconds")),
+          WideEvent.pass("reservations"),
+          Effect.provideService(Clock.Clock, clock),
+        );
+      }).pipe(Effect.scoped),
+    );
+    for (const { spans } of [failed, slow])
+      expect(spans.map(({ name }) => name)).toContain("sql.execute");
+  });
+
+  test("a line of its own in a healthy pass keeps the pass's steps", async () => {
+    const line = Effect.logWarning(
+      new WideEvent.WideEvent("lease", { event: "work.lease" }),
+    );
+    const { lines, spans } = await looped(
+      Effect.void.pipe(
+        Effect.withSpan("sql.execute"),
+        Effect.andThen(line),
+        Effect.andThen(WideEvent.count("rows_changed")),
+      ),
+    );
+    expect(lines.length).toBe(6);
+    expect(spans.map(({ name }) => name)).toContain("sql.execute");
+  });
+
+  test("steps past the thousandth are not held", async () => {
+    const steps = Effect.void.pipe(
+      Effect.withSpan("step"),
+      Effect.repeat({ times: 1200 }),
+    );
+    expect((await looped(steps)).spans).toEqual([]);
+    const late = WideEvent.failed("late");
+    const { spans } = await looped(steps.pipe(Effect.andThen(late)));
+    expect(spans.length).toBe(3 * 1001);
   });
 
   test("a held span keeps the first way it ended", async () => {
@@ -260,7 +315,7 @@ describe("loop passes", () => {
         const span = yield* Effect.makeSpan("call");
         span.end(1n, Exit.fail("refused"));
         span.end(2n, Exit.void);
-        yield* WideEvent.set({ told: true });
+        yield* WideEvent.failed("told");
       }),
     );
     const call = spans.find(({ name }) => name === "call");

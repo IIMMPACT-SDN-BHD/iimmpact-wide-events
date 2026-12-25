@@ -39,16 +39,16 @@ const submit = (order: Order) =>
 }
 ```
 
-| Function                          | Use                                                                                              |
-| --------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `job(event, fields)`              | A unit with its own span. The first field is what it works on.                                   |
-| `batchJob(event, fields)`         | A `job` whose failure ends the step and not the batch: it is recorded, then swallowed.           |
-| `pass(loop)`                      | One pass of a loop. A pass that recorded nothing and ended well leaves no line and no trace.     |
-| `repeated(name)`                  | A trace of its own that is exported only if something in it was worth finding.                   |
-| `set(fields)`, `count(name, by)`  | Add to the current unit. Outside one they do nothing.                                            |
-| `failed(message, fields, cause)`  | A step failed and the unit goes on. `message` is fixed wording. Outside a unit it writes a line. |
-| `gaveUp(message, fields, cause)`  | `failed`, for a step nothing tries again: the event is an error.                                 |
-| `recorded(event, fields, ending)` | The primitive under all of these, when the ending needs its own rules.                           |
+| Function                          | Use                                                                                                                                                                                                                   |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `job(event, fields)`              | A unit with its own span. The first field is what it works on.                                                                                                                                                        |
+| `batchJob(event, fields)`         | A `job` whose failure ends the step and not the batch: it is recorded, then swallowed.                                                                                                                                |
+| `pass(loop)`                      | One pass of a loop. A pass that recorded nothing and ended well leaves no line and no trace. One that did something is a line and one span; its steps are exported too when it failed, took 10 s, or had a job in it. |
+| `repeated(name)`                  | A trace of its own that is exported only if something in it was worth finding.                                                                                                                                        |
+| `set(fields)`, `count(name, by)`  | Add to the current unit. Outside one they do nothing.                                                                                                                                                                 |
+| `failed(message, fields, cause)`  | A step failed and the unit goes on. `message` is fixed wording. Outside a unit it writes a line.                                                                                                                      |
+| `gaveUp(message, fields, cause)`  | `failed`, for a step nothing tries again: the event is an error.                                                                                                                                                      |
+| `recorded(event, fields, ending)` | The primitive under all of these, when the ending needs its own rules.                                                                                                                                                |
 
 Every event has `event`, `outcome` (`ok`, `refused`, `failed` or `interrupted`) and `duration_ms`. Name events `<thing>.<action>` and fields in snake_case. Put the domain's own answer in `result`.
 
@@ -65,7 +65,9 @@ const server = HttpRouter.serve(routes, {
 });
 ```
 
-A `quiet` request that goes well writes no line, and one that is `untraced` too leaves no trace. Leave a probe traced if an alert counts its answers.
+A `quiet` request that goes well writes no line and leaves one span, and one that is `untraced` too leaves nothing. Leave a probe its span if an alert counts its answers.
+
+Steps left out of a trace include calls to other services, whose own spans then name a parent that is not there. Put such a call in a `job` to keep it.
 
 Logs are JSON lines on stdout. Traces and metrics go over OTLP/HTTP.
 

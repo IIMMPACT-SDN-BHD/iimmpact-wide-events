@@ -8,12 +8,12 @@ import {
 } from "effect/http";
 import { HttpApiError } from "effect/http-api";
 import * as WideEvent from "./index.ts";
-import { untracedRequests } from "./pipeline.ts";
+import { quietRequests } from "./pipeline.ts";
 
 export interface RequestEventOptions {
-  /** Requests that write no line when they go well, such as health probes. `path` has no query. */
+  /** Requests that write no line when they go well, such as health probes, and leave one span. `path` has no query. */
   readonly quiet?: (path: string) => boolean;
-  /** Quiet requests that leave no trace either when they go well. An alert that counts probes needs theirs. */
+  /** Quiet requests that leave no span either. An alert that counts probes needs theirs. */
   readonly untraced?: (path: string) => boolean;
   /** What a request's event repeats of its answer: codes and ids, never free text. */
   readonly answered?: (
@@ -90,8 +90,8 @@ export const requestEvents = ({
         const refused = Option.getOrUndefined(Option.map(cause, refusedFields));
         const answer = answered(request, response);
         const written = level !== "Info" || !quiet(path);
-        if (!written && untraced(path) && Option.isSome(span))
-          untracedRequests.add(span.value);
+        if (!written && Option.isSome(span))
+          quietRequests.set(span.value, untraced(path) ? "none" : "root");
         return {
           outcome,
           level,

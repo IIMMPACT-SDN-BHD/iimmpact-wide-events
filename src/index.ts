@@ -276,7 +276,7 @@ const jobEnding =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       recorded(event, fields, (exit, unit) => ending(exit, unit)),
-      // Named from its start, so its pass is exported while a long job runs (`droppingIdlePasses`).
+      // Named from its start, so its pass is exported while a long job runs (`droppingRoutine`).
       Effect.withSpan(event, { attributes: { event } }),
     );
 
@@ -324,15 +324,18 @@ export const repeated = (name: string) =>
     annotations: Context.make(RepeatedPass, true),
   });
 
-/** A pass that found nothing to do is still told of when it took this long. */
-const SLOW_PASS = Duration.seconds(10);
+/** The event of a pass, which ends its trace. */
+export const PASS = "loop.pass";
+
+/** A pass that took this long is told of though it found nothing to do, and with every step it took. */
+export const SLOW_PASS = Duration.seconds(10);
 
 const endOfPass = <A, E>(
   loop: string,
   exit: Exit.Exit<A, E>,
   unit: Ended,
 ): Ending => {
-  const ending = endOf({ event: "loop.pass", subject: loop }, exit, unit);
+  const ending = endOf({ event: PASS, subject: loop }, exit, unit);
   const idle =
     !unit.worked &&
     ending.outcome !== "failed" &&
@@ -340,13 +343,14 @@ const endOfPass = <A, E>(
   return { ...ending, written: !idle };
 };
 
-/** One pass of loop `loop`: an idle one, that recorded nothing and ended well, leaves no line and no trace. */
+/**
+ * One pass of loop `loop`: an idle one, that recorded nothing and ended well, leaves no line and no trace. One that did
+ * something and ended well is its line and one span.
+ */
 export const pass =
   (loop: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      recorded("loop.pass", { loop }, (exit, unit) =>
-        endOfPass(loop, exit, unit),
-      ),
+      recorded(PASS, { loop }, (exit, unit) => endOfPass(loop, exit, unit)),
       repeated(`Loop.${loop}`),
     );
