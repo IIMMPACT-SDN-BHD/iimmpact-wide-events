@@ -1,0 +1,58 @@
+{
+  "name": "@iimmpact-sdn-bhd/wide-events",
+  "version": "0.1.0",
+  "description": "Wide events for Effect services: one flat log line per unit of work, with the same fields on its span.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IIMMPACT-SDN-BHD/iimmpact-wide-events.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./telemetry": {
+      "types": "./dist/telemetry.d.ts",
+      "default": "./dist/telemetry.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "bun run build",
+    "lint": "bun scripts/oxlint.ts && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "bun check --no-script",
+    "test": "bun test test",
+    "check": "bun run lint && bun run typecheck && bun run test && bun run build"
+  },
+  "peerDependencies": {
+    "effect": ">=4.1.1 <4.3.0"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "4.2.2",
+    "@iimmpact-sdn-bhd/oxlint": "0.4.0",
+    "@types/bun": "1.5.0",
+    "effect": "4.2.2",
+    "prettier": "3.10.2",
+    "typescript": "7.0.2"
+  },
+  "packageManager": "bun@1.5.0"
+}

@@ -1,0 +1,98 @@
+# @iimmpact-sdn-bhd/wide-events
+
+Wide events for [Effect](https://effect.website) services: one flat log line per unit of work, written when it ends, with the same fields on its span.
+
+A unit is a request, a job, or a pass of a loop. Instead of a line for each step, every step adds what it learned to the unit's event. One query on an id or an outcome then finds the whole story, in logs and in traces.
+
+```sh
+bun add --exact @iimmpact-sdn-bhd/wide-events
+```
+
+`effect` is a peer dependency: the service's own copy is used.
+
+## Record
+
+```ts
+import * as WideEvent from "@iimmpact-sdn-bhd/wide-events";
+
+const submit = (order: Order) =>
+  Effect.gen(function* () {
+    yield* WideEvent.count("supplier_calls");
+    const answer = yield* send(order);
+    yield* WideEvent.set({ result: answer.state, supplier_ref: answer.ref });
+  }).pipe(WideEvent.job("order.submit", { order_id: order.id }));
+```
+
+```json
+{
+  "level": "INFO",
+  "message": "order.submit 42 accepted ok",
+  "event": "order.submit",
+  "order_id": "42",
+  "supplier_calls": 1,
+  "result": "accepted",
+  "supplier_ref": "R-7",
+  "outcome": "ok",
+  "duration_ms": 212,
+  "service": "shop",
+  "trace_id": "…"
+}
+```
+
+| Function                          | Use                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `job(event, fields)`              | A unit with its own span. The first field is what it works on.                                   |
+| `batchJob(event, fields)`         | A `job` whose failure ends the step and not the batch: it is recorded, then swallowed.           |
+| `pass(loop)`                      | One pass of a loop. A pass that recorded nothing and ended well leaves no line and no trace.     |
+| `repeated(name)`                  | A trace of its own that is exported only if something in it was worth finding.                   |
+| `set(fields)`, `count(name, by)`  | Add to the current unit. Outside one they do nothing.                                            |
+| `failed(message, fields, cause)`  | A step failed and the unit goes on. `message` is fixed wording. Outside a unit it writes a line. |
+| `gaveUp(message, fields, cause)`  | `failed`, for a step nothing tries again: the event is an error.                                 |
+| `recorded(event, fields, ending)` | The primitive under all of these, when the ending needs its own rules.                           |
+
+Every event has `event`, `outcome` (`ok`, `refused`, `failed` or `interrupted`) and `duration_ms`. Name events `<thing>.<action>` and fields in snake_case. Put the domain's own answer in `result`.
+
+## Export
+
+```ts
+import * as Telemetry from "@iimmpact-sdn-bhd/wide-events/telemetry";
+import { requestEvents } from "@iimmpact-sdn-bhd/wide-events/http";
+
+const telemetry = Telemetry.layer({ serviceName: "shop" });
+const server = HttpRouter.serve(routes, {
+  middleware: requestEvents({ quiet: (path) => path.startsWith("/health") }),
+  disableLogger: true,
+});
+```
+
+Logs are JSON lines on stdout. Traces and metrics go over OTLP/HTTP.
+
+| Variable                            | Meaning                                                                                                         |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`       | The collector. Required when `NODE_ENV` or `DEPLOYMENT_ENVIRONMENT` says production; elsewhere nothing is sent. |
+| `OTEL_SERVICE_NAME`                 | Replaces `serviceName`.                                                                                         |
+| `SERVICE_VERSION`, or `APP_VERSION` | The version on every line and span.                                                                             |
+| `DEPLOYMENT_ENVIRONMENT`            | The environment on every line and span.                                                                         |
+
+## What never leaves
+
+An error's message can quote anything: the row a database refused, the URL a client called. So no line and no span repeats one. They say its name, reason, operation, HTTP status, SQLSTATE, constraint, and, for a bug, where it was thrown. To say more, pass wording you chose to `failed`.
+
+A span carries no header and no URL query, whatever they are named: either may be a credential. A path is kept.
+
+Anything else you log or annotate is copied into plain data first. A getter or a `toJSON` is not run, an instance of a class is `[unreadable]`, and a very large value is cut. Text, and the fields you set yourself, are written as they are.
+
+A log that cannot be written never fails the program.
+
+## Test
+
+`@iimmpact-sdn-bhd/wide-events/testing` runs an effect and answers the lines it logged and the spans it exported:
+
+```ts
+const { lines, spans } = await run(submit(order));
+expect(lines).toMatchObject([{ event: "order.submit", outcome: "ok" }]);
+```
+
+## Release
+
+Set the version in `package.json` and push the tag `v<version>`. npm trusted publishing does the rest.
