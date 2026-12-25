@@ -1,5 +1,5 @@
 // The layer as a service runs it: the bytes it writes to stdout and posts to a collector.
-import { expect, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { Cause, Effect, Exit, Layer, Schema, Tracer } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { SqlError } from "effect/sql";
@@ -293,4 +293,26 @@ test("without a collector a service refuses to start in production, and exports 
     { event: "order.pay", outcome: "failed", env: "development" },
   ]);
   expect(lines.join()).not.toContain("private");
+});
+
+test("a service's HTTP client keeps the settings it was built with", async () => {
+  const fetch = mock((_url: URL | RequestInfo, _init?: RequestInit) =>
+    Promise.resolve(new Response()),
+  );
+  const client = FetchHttpClient.layer.pipe(
+    Layer.provide(
+      Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    ),
+  );
+  const ask = HttpClient.get("https://biller.example");
+  const asked = Layer.build(client).pipe(
+    Effect.flatMap((built) => Effect.provideContext(ask, built)),
+    Effect.scoped,
+    Effect.provideService(
+      FetchHttpClient.Fetch,
+      Object.assign(fetch, { preconnect: globalThis.fetch.preconnect }),
+    ),
+  );
+  await shipped(asked);
+  expect(fetch.mock.calls[0]?.[1]?.redirect).toBe("manual");
 });
