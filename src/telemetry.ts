@@ -165,6 +165,12 @@ const boundedOtlpHttpClient = (requestTimeout: Duration.Duration) =>
   );
 
 /**
+ * The exporter's own HTTP client. One layer is built once for all who ask for it, with the settings of whoever asked first,
+ * so sharing this one would undo a service's own, such as `redirect: "manual"`.
+ */
+const exportClient = Layer.fresh(FetchHttpClient.layer);
+
+/**
  * JSON lines on stdout, and traces and metrics posted to `OTEL_EXPORTER_OTLP_ENDPOINT`. Without that setting nothing is
  * posted, and in production (`NODE_ENV=production` or `DEPLOYMENT_ENVIRONMENT=prod|production`) the layer fails.
  */
@@ -232,4 +238,4 @@ export const layer = (options: TelemetryOptions) =>
 
       return Layer.merge(otlp, logger);
     }),
-  ).pipe(Layer.provide(FetchHttpClient.layer));
+  ).pipe(Layer.provide(exportClient));

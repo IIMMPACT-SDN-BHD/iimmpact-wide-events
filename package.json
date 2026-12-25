@@ -1,6 +1,6 @@
 {
   "name": "@iimmpact-sdn-bhd/wide-events",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Wide events for Effect services: one flat log line per unit of work, with the same fields on its span.",
   "type": "module",
   "license": "MIT",
