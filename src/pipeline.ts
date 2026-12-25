@@ -232,66 +232,70 @@ const exportingSafely = (tracer: Tracer.Tracer): Tracer.Tracer =>
     },
   });
 
-interface RepeatedTrace {
+/** The trace of a repeated pass or of a request, which may turn out not to be worth finding. */
+interface HeldTrace {
   /** Something in it was worth finding: its spans are exported as they end. */
   kept: boolean;
   /** Its root span ended with nothing worth finding. */
   idle: boolean;
   /** Its ended spans, until it is kept or idle. */
-  held: Array<PassSpan>;
+  held: Array<HeldSpan>;
 }
 
-/** One span of a repeated pass, and how to export it once it has ended without that. */
-interface PassSpan {
-  readonly trace: RepeatedTrace;
-  readonly parent: PassSpan | undefined;
+/** One span of such a trace, and how to export it once it has ended without that. */
+interface HeldSpan {
+  readonly trace: HeldTrace;
+  readonly parent: HeldSpan | undefined;
   release: (() => void) | undefined;
   ended: boolean;
 }
 
 /** Exports what `span` hangs from, itself included, where it ended unexported. */
-const exportUpFrom = (span: PassSpan) => {
-  for (let at: PassSpan | undefined = span; at !== undefined; at = at.parent) {
+const exportUpFrom = (span: HeldSpan) => {
+  for (let at: HeldSpan | undefined = span; at !== undefined; at = at.parent) {
     at.release?.();
     at.release = undefined;
   }
 };
 
-/** Spans one pass may hold: past it the pass did enough to be exported. */
+/** The server spans of requests that wrote no event (`http.ts`), whose traces are not worth finding. */
+export const quietRequests = new WeakSet<Tracer.AnySpan>();
+
+/** Spans one trace may hold: past it enough was done to export it. */
 const MAX_HELD = 1000;
 
 /**
- * `tracer` exporting a repeated pass's trace (`WideEvent.repeated`) only once something in it is worth finding: a
- * unit of work wrote its event, a line was logged, or the pass failed. Until then its ended spans are held, and dropped
- * when the pass ends idle; the loops poll every few seconds, so idle passes would bury every other trace. Work that
- * outlives an idle pass and then has something to tell is exported with the spans it hangs from. A held span keeps no
- * result: a statement's is every row it read.
+ * `tracer` without the traces of a repeated pass (`WideEvent.repeated`) that found nothing to do and of a quiet request
+ * (`http.ts`) that went well: loops poll and probes ask every few seconds, and would bury every other trace. Spans are
+ * held as they end, and exported once a unit of work writes its event, a line is logged, or the pass fails or the
+ * request ends unquiet. Work that outlives a dropped trace and then has something to tell is exported with the spans it
+ * hangs from. A held span keeps no result: a statement's is every row it read.
  */
-const droppingIdlePasses = (tracer: Tracer.Tracer): Tracer.Tracer => {
-  const passes = new WeakMap<object, PassSpan>();
+const droppingIdleTraces = (tracer: Tracer.Tracer): Tracer.Tracer => {
+  const held = new WeakMap<object, HeldSpan>();
   return Tracer.make({
     context: tracer.context,
     span(options) {
       const span = tracer.span(options);
-      const starts = Context.get(options.annotations, RepeatedPass);
-      const parent = starts
+      const repeats = Context.get(options.annotations, RepeatedPass);
+      const parent = repeats
         ? undefined
         : Option.getOrUndefined(
-            Option.flatMapNullishOr(options.parent, (above) =>
-              passes.get(above),
-            ),
+            Option.flatMapNullishOr(options.parent, (above) => held.get(above)),
           );
-      const trace: RepeatedTrace | undefined = starts
+      const starts =
+        repeats || (options.kind === "server" && parent === undefined);
+      const trace: HeldTrace | undefined = starts
         ? { kept: false, idle: false, held: [] }
         : parent?.trace;
       if (trace === undefined) return span;
-      const own: PassSpan = {
+      const own: HeldSpan = {
         trace,
         parent,
         release: undefined,
         ended: false,
       };
-      passes.set(span, own);
+      held.set(span, own);
       const keep = () => {
         trace.kept = true;
         for (const ended of trace.held.splice(0)) exportUpFrom(ended);
@@ -316,9 +320,10 @@ const droppingIdlePasses = (tracer: Tracer.Tracer): Tracer.Tracer => {
         own.release = () => end(endTime, ended);
         const broke =
           Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause);
-        // A failure inside a pass that goes on is the pass's to record: only its own, or a later one, tells itself.
+        // A failure inside work that goes on is that work's to record: only its own, or a later one, tells itself.
         if (trace.kept || (broke && (starts || trace.idle))) return keep();
         if (trace.idle) return;
+        if (starts && !repeats && !quietRequests.has(span)) return keep();
         if (starts) {
           trace.idle = true;
           trace.held = [];
@@ -334,4 +339,4 @@ const droppingIdlePasses = (tracer: Tracer.Tracer): Tracer.Tracer => {
 
 /** `tracer` given only what may be exported and is worth finding. */
 export const exportedTracer = (tracer: Tracer.Tracer) =>
-  droppingIdlePasses(exportingSafely(tracer));
+  droppingIdleTraces(exportingSafely(tracer));

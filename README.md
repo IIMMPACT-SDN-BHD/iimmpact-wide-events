@@ -65,6 +65,8 @@ const server = HttpRouter.serve(routes, {
 });
 ```
 
+A `quiet` request that goes well leaves no line and no trace.
+
 Logs are JSON lines on stdout. Traces and metrics go over OTLP/HTTP.
 
 | Variable                            | Meaning                                                                                                         |

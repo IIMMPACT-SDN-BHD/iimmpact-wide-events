@@ -5,7 +5,13 @@ import * as WideEvent from "../src/index.ts";
 import { asked } from "./server.ts";
 
 const routes = Layer.mergeAll(
-  HttpRouter.add("GET", "/health", HttpServerResponse.text("ok")),
+  HttpRouter.add(
+    "GET",
+    "/health",
+    Effect.succeed(HttpServerResponse.text("ok")).pipe(
+      Effect.withSpan("probe"),
+    ),
+  ),
   HttpRouter.add(
     "GET",
     "/orders/:id",
@@ -67,14 +73,23 @@ test("a refusal, a bug and an unknown path each say so, never the path or messag
   expect(Bun.inspect(lines)).not.toContain("example.test");
 });
 
-test("a quiet request is a line only when something went wrong", async () => {
+test("a quiet request is a line and a trace only when something went wrong", async () => {
   const { lines, spans } = await asked(routes, ["/health", "/degraded"], {
     quiet: () => true,
   });
   expect(lines).toMatchObject([
     { endpoint: "/degraded", level: "WARN", outcome: "ok" },
   ]);
-  expect(spans.filter(({ kind }) => kind === "server").length).toBe(2);
+  const answered = spans.filter(({ kind }) => kind === "server");
+  expect(answered.length).toBe(1);
+  expect(lines[0]).toMatchObject({ span_id: answered[0]?.spanId });
+  expect(spans.map(({ name }) => name)).not.toContain("probe");
+});
+
+test("a server that writes no events still exports every request with its spans", async () => {
+  const { spans } = await asked(routes, ["/health"], "no events");
+  expect(spans.map(({ name }) => name)).toContain("probe");
+  expect(spans.some(({ kind }) => kind === "server")).toBe(true);
 });
 
 test("a service adds what its own answers say", async () => {
