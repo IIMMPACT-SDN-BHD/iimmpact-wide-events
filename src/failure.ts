@@ -59,7 +59,8 @@ const decodeServerError = Schema.decodeUnknownOption(
   Schema.Struct({
     severity: Schema.String,
     code: Sqlstate,
-    constraint: Schema.optionalKey(Schema.String),
+    // The driver sets this key on every error, and names a constraint only when one was broken.
+    constraint: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 );
 
@@ -82,7 +83,7 @@ const sqlFields = ({ reason }: SqlError.SqlError): Fields => {
     error_reason: reason._tag,
     error_operation: codeName(reason.operation),
     sqlstate: server?.code,
-    constraint: codeName(server?.constraint),
+    constraint: codeName(server?.constraint ?? undefined),
   };
 };
 

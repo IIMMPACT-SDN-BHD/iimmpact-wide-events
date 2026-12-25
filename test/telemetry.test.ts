@@ -269,6 +269,16 @@ test("a line outside a unit has its cause's fields at the top level", async () =
   });
 });
 
+test("an SQL failure that broke no constraint still has its SQLSTATE", async () => {
+  const missing = new SqlError.SqlError({
+    reason: new SqlError.UnknownError({
+      cause: { severity: "ERROR", code: "42703", constraint: undefined },
+    }),
+  });
+  const { lines } = await shipped(Effect.logError("not read", missing));
+  expect(decodeLine(lines)).toMatchObject({ sqlstate: "42703" });
+});
+
 test("without a collector a service refuses to start in production, and exports nothing elsewhere", async () => {
   const refused = await configured({ NODE_ENV: "production" }, Effect.void);
   expect(Exit.isFailure(refused)).toBe(true);
