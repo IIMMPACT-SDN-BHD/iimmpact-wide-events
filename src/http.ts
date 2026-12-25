@@ -47,6 +47,17 @@ const LEVEL = {
   failed: "Error",
 } as const;
 
+/** An error the request recorded stays one whatever it then answered. */
+const levelOf = (
+  outcome: WideEvent.Outcome,
+  degraded: WideEvent.Ended["degraded"],
+) => {
+  if (Option.contains(degraded, "Error")) return "Error";
+  return outcome === "ok"
+    ? Option.getOrElse(degraded, () => LEVEL.ok)
+    : LEVEL[outcome];
+};
+
 /** The `endpoint` of a request no route has claimed: its path, which may name anyone, is only on its span. */
 const UNMATCHED = "unmatched";
 
@@ -83,10 +94,7 @@ export const requestEvents = ({
         const route =
           unit.fields["http.route"] ?? Option.getOrUndefined(matched);
         const endpoint = unit.fields["endpoint"] ?? route ?? UNMATCHED;
-        const level =
-          outcome === "ok"
-            ? Option.getOrElse(unit.degraded, () => LEVEL.ok)
-            : LEVEL[outcome];
+        const level = levelOf(outcome, unit.degraded);
         const refused = Option.getOrUndefined(Option.map(cause, refusedFields));
         const answer = answered(request, response);
         const written = level !== "Info" || !quiet(path);

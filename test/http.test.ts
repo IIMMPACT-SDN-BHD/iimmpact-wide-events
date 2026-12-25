@@ -29,6 +29,13 @@ const routes = Layer.mergeAll(
       Effect.map(() => HttpServerResponse.text("ok")),
     ),
   ),
+  HttpRouter.add(
+    "GET",
+    "/abandoned",
+    WideEvent.gaveUp("the cache was down").pipe(
+      Effect.map(() => HttpServerResponse.empty({ status: 409 })),
+    ),
+  ),
 );
 
 test("a request is one line with its route, fields and answer, and its span has them", async () => {
@@ -71,6 +78,18 @@ test("a refusal, a bug and an unknown path each say so, never the path or messag
   ]);
   expect(Bun.inspect(lines)).not.toContain("private");
   expect(Bun.inspect(lines)).not.toContain("example.test");
+});
+
+test("a refusal that gave something up is an error", async () => {
+  const { lines } = await asked(routes, ["/abandoned"]);
+  expect(lines).toMatchObject([
+    {
+      level: "ERROR",
+      outcome: "refused",
+      status_code: 409,
+      error_message: "the cache was down",
+    },
+  ]);
 });
 
 test("a quiet request that goes well is one span still", async () => {
