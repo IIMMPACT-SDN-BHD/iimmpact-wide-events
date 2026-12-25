@@ -1,9 +1,10 @@
-// What leaves the process: a log line as flat JSON, a unit's span with its fields, and no trace of an idle pass. No
-// error message leaves either way (`failure.ts`).
+// What leaves the process: a log line as flat JSON, a unit's span with its fields, and of routine
+// work that went well no more than one. No error message leaves either way (`failure.ts`).
 import {
   Array as Arr,
   Cause,
   Context,
+  Duration,
   Exit,
   Formatter,
   Logger,
@@ -14,7 +15,7 @@ import {
 } from "effect";
 import { CurrentLogAnnotations } from "effect/References";
 import { failureFields, plain, type Plain, safeCause } from "./failure.ts";
-import { RepeatedPass, WideEvent } from "./index.ts";
+import { PASS, RepeatedPass, SLOW_PASS, WideEvent } from "./index.ts";
 
 export interface TelemetryResource {
   readonly serviceName: string;
@@ -149,8 +150,9 @@ const guarded = <A>(logger: Logger.Logger<unknown, A>) =>
 export const stdoutLogger = (resource: TelemetryResource) =>
   guarded(Logger.withConsoleLog(lineLogger(resource)));
 
+/** Only a unit's end says how long it took. */
 const isUnitsEvent = <A>(part: A) =>
-  part instanceof WideEvent && part.fields["event"] !== undefined;
+  part instanceof WideEvent && part.fields["duration_ms"] !== undefined;
 
 /** One logged value as a span's event names it. */
 const named = <A>(part: A) => {
@@ -161,8 +163,8 @@ const named = <A>(part: A) => {
 };
 
 /**
- * Effect's span-event logger, but for a unit's event, whose fields are its span's attributes already. A `WideEvent`
- * without one was written outside a unit: its message is an event of the span it was written in. The span's own
+ * Effect's span-event logger, but for a unit's event, whose fields are its span's attributes already. Any other
+ * `WideEvent` was written outside a unit: its message is an event of the span it was written in. The span's own
  * tracer copies the annotations (`exportingSafely`).
  */
 export const spanLogger = guarded(
@@ -241,9 +243,9 @@ const exportingSafely = (tracer: Tracer.Tracer): Tracer.Tracer =>
 interface HeldTrace {
   /** Something in it was worth finding: its spans are exported as they end. */
   kept: boolean;
-  /** Its root span ended with nothing worth finding. */
-  idle: boolean;
-  /** Its ended spans, until it is kept or idle. */
+  /** Its root span ended, and the steps it held were not worth finding. */
+  over: boolean;
+  /** Its ended spans, until it is kept or over. */
   held: Array<HeldSpan>;
 }
 
@@ -263,20 +265,24 @@ const exportUpFrom = (span: HeldSpan) => {
   }
 };
 
-/** The server spans of requests that wrote no event and whose traces are not worth finding (`http.ts`). */
-export const untracedRequests = new WeakSet<Tracer.AnySpan>();
+/** How much of a trace is worth exporting: every span, its root alone, or nothing. */
+type Worth = "whole" | "root" | "none";
 
-/** Spans one trace may hold: past it enough was done to export it. */
+/** What the traces of quiet requests that went well are worth, by their server span (`http.ts`). */
+export const quietRequests = new WeakMap<Tracer.AnySpan, Worth>();
+
+/** Ended spans one trace may hold: a pass that takes more steps and then fails is exported without the rest. */
 const MAX_HELD = 1000;
 
 /**
- * `tracer` without the traces of a repeated pass (`WideEvent.repeated`) that found nothing to do and of an untraced
- * request (`http.ts`) that went well: loops poll and probes ask every few seconds, and would bury every other trace.
- * Spans are held as they end, and exported once a unit of work writes its event, a line is logged, the pass fails, or
- * any other request ends. Work that outlives a dropped trace and then has something to tell is exported with the spans
- * it hangs from. A held span keeps no result: a statement's is every row it read.
+ * `tracer` without the steps of what went well over and over: loops poll and probes ask every few seconds, and would
+ * bury every other trace. A repeated pass (`WideEvent.repeated`) that found nothing to do leaves nothing, and one that
+ * did something its root alone; a quiet request leaves what `quietRequests` says. Spans are held as they end, and all
+ * exported once a unit of work in the trace writes its event, a line is logged, the pass fails or is slow, or any other
+ * request ends. Work that outlives its trace and then has something to tell is exported with the spans it hangs from. A
+ * held span keeps no result: a statement's is every row it read.
  */
-const droppingIdleTraces = (tracer: Tracer.Tracer): Tracer.Tracer => {
+const droppingRoutine = (tracer: Tracer.Tracer): Tracer.Tracer => {
   const held = new WeakMap<object, HeldSpan>();
   return Tracer.make({
     context: tracer.context,
@@ -291,7 +297,7 @@ const droppingIdleTraces = (tracer: Tracer.Tracer): Tracer.Tracer => {
       const starts =
         repeats || (options.kind === "server" && parent === undefined);
       const trace: HeldTrace | undefined = starts
-        ? { kept: false, idle: false, held: [] }
+        ? { kept: false, over: false, held: [] }
         : parent?.trace;
       if (trace === undefined) return span;
       const own: HeldSpan = {
@@ -309,13 +315,27 @@ const droppingIdleTraces = (tracer: Tracer.Tracer): Tracer.Tracer => {
       const end = span.end.bind(span);
       const attribute = span.attribute.bind(span);
       const event = span.event.bind(span);
+      // A pass writes its own event on its root as it ends, so what the trace is worth is for the end to say.
+      let told = false;
+      let outcome: unknown;
       span.attribute = (name, value) => {
         attribute(name, value);
-        if (name === "event") keep();
+        if (name === "outcome") outcome = value;
+        if (name !== "event") return;
+        if (repeats && value === PASS) told = true;
+        else keep();
       };
       span.event = (...args) => {
         event(...args);
-        keep();
+        if (!told) keep();
+      };
+      const worth = (endTime: bigint): Worth => {
+        if (!repeats) return quietRequests.get(span) ?? "whole";
+        if (!told) return "none";
+        const took = Duration.nanos(endTime - options.startTime);
+        return outcome === "ok" && Duration.isLessThan(took, SLOW_PASS)
+          ? "root"
+          : "whole";
       };
       span.end = (endTime, exit) => {
         // Effect ends a client's span with its failure, then again with the scope around it.
@@ -326,22 +346,23 @@ const droppingIdleTraces = (tracer: Tracer.Tracer): Tracer.Tracer => {
         const broke =
           Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause);
         // A failure inside work that goes on is that work's to record: only its own, or a later one, tells itself.
-        if (trace.kept || (broke && (starts || trace.idle))) return keep();
-        if (trace.idle) return;
-        if (starts && !repeats && !untracedRequests.has(span)) return keep();
-        if (starts) {
-          trace.idle = true;
-          trace.held = [];
+        if (trace.kept || (broke && (starts || trace.over))) return keep();
+        if (trace.over) return;
+        if (!starts) {
+          if (trace.held.length < MAX_HELD) trace.held.push(own);
           return;
         }
-        trace.held.push(own);
-        if (trace.held.length > MAX_HELD) keep();
+        const worthy = worth(endTime);
+        if (worthy === "whole") return keep();
+        trace.over = true;
+        trace.held = [];
+        if (worthy === "root") exportUpFrom(own);
       };
       return span;
     },
   });
 };
 
-/** `tracer` given only what may be exported and is worth finding. */
+/** `tracer` given only what may be exported and is worth finding; a held failure is its summary already. */
 export const exportedTracer = (tracer: Tracer.Tracer) =>
-  droppingIdleTraces(exportingSafely(tracer));
+  exportingSafely(droppingRoutine(tracer));
