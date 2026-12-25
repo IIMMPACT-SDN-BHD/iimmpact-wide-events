@@ -172,6 +172,17 @@ describe("failures one after another", () => {
     expect(lines[0]).not.toHaveProperty("error_operation");
   });
 
+  test("one told without a cause leaves nothing of the one before", async () => {
+    const { lines } = await run(
+      Effect.gen(function* () {
+        yield* WideEvent.failed("first", {}, Cause.fail(first));
+        yield* WideEvent.failed("next", { error_type: "Next" });
+      }).pipe(WideEvent.job("order.sync", {})),
+    );
+    expect(lines).toMatchObject([{ error_type: "Next" }]);
+    expect(lines[0]).not.toHaveProperty("error_reason");
+  });
+
   test("a SQLSTATE of digits is kept", async () => {
     const { lines } = await run(
       Effect.fail({ _tag: "Unavailable", sqlstate: "57014" }).pipe(

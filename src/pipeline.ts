@@ -203,8 +203,13 @@ const attributesOf = (attributes: Readonly<Record<string, unknown>>) =>
     () => ({}),
   );
 
+const linkOf = ({ span, attributes }: Tracer.SpanLink) => ({
+  span,
+  attributes: attributesOf(attributes),
+});
+
 const linksOf = (links: ReadonlyArray<Tracer.SpanLink>) =>
-  links.map((link) => ({ ...link, attributes: attributesOf(link.attributes) }));
+  links.flatMap((link) => Option.toArray(Option.liftThrowable(linkOf)(link)));
 
 /** `tracer` given only plain data, and of a failure what `safeCause` tells. The program still sees the failure whole. */
 const exportingSafely = (tracer: Tracer.Tracer): Tracer.Tracer =>
@@ -258,18 +263,18 @@ const exportUpFrom = (span: HeldSpan) => {
   }
 };
 
-/** The server spans of requests that wrote no event (`http.ts`), whose traces are not worth finding. */
-export const quietRequests = new WeakSet<Tracer.AnySpan>();
+/** The server spans of requests that wrote no event and whose traces are not worth finding (`http.ts`). */
+export const untracedRequests = new WeakSet<Tracer.AnySpan>();
 
 /** Spans one trace may hold: past it enough was done to export it. */
 const MAX_HELD = 1000;
 
 /**
- * `tracer` without the traces of a repeated pass (`WideEvent.repeated`) that found nothing to do and of a quiet request
- * (`http.ts`) that went well: loops poll and probes ask every few seconds, and would bury every other trace. Spans are
- * held as they end, and exported once a unit of work writes its event, a line is logged, or the pass fails or the
- * request ends unquiet. Work that outlives a dropped trace and then has something to tell is exported with the spans it
- * hangs from. A held span keeps no result: a statement's is every row it read.
+ * `tracer` without the traces of a repeated pass (`WideEvent.repeated`) that found nothing to do and of an untraced
+ * request (`http.ts`) that went well: loops poll and probes ask every few seconds, and would bury every other trace.
+ * Spans are held as they end, and exported once a unit of work writes its event, a line is logged, the pass fails, or
+ * any other request ends. Work that outlives a dropped trace and then has something to tell is exported with the spans
+ * it hangs from. A held span keeps no result: a statement's is every row it read.
  */
 const droppingIdleTraces = (tracer: Tracer.Tracer): Tracer.Tracer => {
   const held = new WeakMap<object, HeldSpan>();
@@ -323,7 +328,7 @@ const droppingIdleTraces = (tracer: Tracer.Tracer): Tracer.Tracer => {
         // A failure inside work that goes on is that work's to record: only its own, or a later one, tells itself.
         if (trace.kept || (broke && (starts || trace.idle))) return keep();
         if (trace.idle) return;
-        if (starts && !repeats && !quietRequests.has(span)) return keep();
+        if (starts && !repeats && !untracedRequests.has(span)) return keep();
         if (starts) {
           trace.idle = true;
           trace.held = [];

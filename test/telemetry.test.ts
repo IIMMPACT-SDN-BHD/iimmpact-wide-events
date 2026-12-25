@@ -91,6 +91,12 @@ const holders = new Map(
       new (class {
         toString = () => SECRET;
       })(),
+    "a list with its own toJSON": () =>
+      new (class extends Array<string> {
+        toJSON = () => SECRET;
+      })(),
+    "a date with its own text": () =>
+      Object.assign(new Date(0), { toISOString: () => SECRET }),
     "a cycle": () => {
       const loop: Array<unknown> = [new Error(SECRET)];
       loop.push(loop);
