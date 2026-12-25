@@ -64,7 +64,7 @@ const decodeServerError = Schema.decodeUnknownOption(
 );
 
 /** Every field a failure may have, so that spreading one failure's over another's leaves nothing of the first. */
-const NOTHING_KNOWN = {
+export const NOTHING_KNOWN = {
   error_type: undefined,
   error_reason: undefined,
   error_operation: undefined,
@@ -238,10 +238,15 @@ const copier = () => {
     const failure = asFailure(value);
     if (Option.isSome(failure)) return present(failureFields(failure.value));
     if (DateTime.isDateTime(value)) return DateTime.formatIso(value);
-    if (value instanceof Date)
-      return Number.isNaN(value.getTime()) ? UNREADABLE : value.toISOString();
+    if (value instanceof Date) {
+      const at = Date.prototype.getTime.call(value);
+      return Number.isNaN(at) ? UNREADABLE : new Date(at).toISOString();
+    }
     if (Array.isArray(value))
-      return value.slice(0, MAX_NODES).map((each) => copy(each, depth + 1));
+      return Array.from(
+        { length: Math.min(value.length, MAX_NODES) },
+        (_, at) => copy(value[at], depth + 1),
+      );
     // Another class's instance may hold, or turn into, anything.
     if (!isPlainObject(value)) return UNREADABLE;
     return Object.fromEntries(

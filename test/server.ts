@@ -1,6 +1,11 @@
 import { BunHttpServer } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
-import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
+import {
+  HttpClient,
+  HttpClientRequest,
+  HttpMiddleware,
+  HttpRouter,
+} from "effect/http";
 import { requestEvents, type RequestEventOptions } from "../src/http.ts";
 import { observed } from "../src/testing.ts";
 
@@ -8,11 +13,14 @@ import { observed } from "../src/testing.ts";
 export const asked = async (
   routes: Layer.Layer<never, never, HttpRouter.HttpRouter>,
   paths: ReadonlyArray<string>,
-  options?: RequestEventOptions,
+  options?: RequestEventOptions | "no events",
 ) => {
   const seen = observed();
   const server = HttpRouter.serve(routes, {
-    middleware: requestEvents(options),
+    middleware:
+      options === "no events"
+        ? HttpMiddleware.make((app) => app)
+        : requestEvents(options),
     disableLogger: true,
   }).pipe(Layer.provideMerge(BunHttpServer.layerTest));
   const asking = Effect.forEach(paths, (path) =>

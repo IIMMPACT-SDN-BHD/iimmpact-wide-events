@@ -12,7 +12,7 @@ import {
   Record,
   Ref,
 } from "effect";
-import { failureFields, type Fields } from "./failure.ts";
+import { failureFields, type Fields, NOTHING_KNOWN } from "./failure.ts";
 
 export { failureFields, type Fields } from "./failure.ts";
 
@@ -94,7 +94,8 @@ const noted =
     cause: Cause.Cause<unknown> = Cause.empty,
   ) =>
     Effect.gen(function* () {
-      const known = cause.reasons.length > 0 ? failureFields(cause) : {};
+      const known =
+        cause.reasons.length > 0 ? failureFields(cause) : NOTHING_KNOWN;
       const all = { ...known, ...fields };
       const gravity = Cause.hasDies(cause) ? "Error" : level;
       const recorded = yield* change((unit) => ({

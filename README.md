@@ -65,6 +65,8 @@ const server = HttpRouter.serve(routes, {
 });
 ```
 
+A `quiet` request that goes well writes no line, and one that is `untraced` too leaves no trace. Leave a probe traced if an alert counts its answers.
+
 Logs are JSON lines on stdout. Traces and metrics go over OTLP/HTTP.
 
 | Variable                            | Meaning                                                                                                         |
@@ -78,7 +80,7 @@ Logs are JSON lines on stdout. Traces and metrics go over OTLP/HTTP.
 
 An error's message can quote anything: the row a database refused, the URL a client called. So no line and no span repeats one. They say its name, reason, operation, HTTP status, SQLSTATE, constraint, and, for a bug, where it was thrown. To say more, pass wording you chose to `failed`.
 
-A span carries no header and no URL query, whatever they are named: either may be a credential. A path is kept.
+A span carries no header but the user agent, and no URL query, whatever they are named: either may be a credential. A path is kept.
 
 Anything else you log or annotate is copied into plain data first. A getter or a `toJSON` is not run, an instance of a class is `[unreadable]`, and a very large value is cut. Text, and the fields you set yourself, are written as they are.
 
