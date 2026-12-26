@@ -211,6 +211,28 @@ describe("failures one after another", () => {
     expect(spans[0]?.attributes.get("outcome")).toBe("superseded");
   });
 
+  test("an ending keeps from the span what only the line may say", async () => {
+    const { lines, spans } = await run(
+      WideEvent.set({ order_id: 7 }).pipe(
+        WideEvent.recorded("order.place", {}, () => ({
+          outcome: "ok",
+          level: "Info",
+          message: "order.place ok",
+          fields: { result: "placed", reason: null },
+          lineFields: { body: "masked", order_id: 8 },
+        })),
+        Effect.withSpan("order.place"),
+      ),
+    );
+    expect(lines).toMatchObject([
+      { order_id: 7, result: "placed", body: "masked" },
+    ]);
+    const attributes = Object.fromEntries(spans[0]?.attributes ?? []);
+    expect(attributes).toMatchObject({ order_id: 7, result: "placed" });
+    expect(attributes).not.toHaveProperty("body");
+    expect(attributes).not.toHaveProperty("reason");
+  });
+
   test("an ending that breaks does not change how the unit ended", async () => {
     const { lines, exit } = await run(
       Effect.succeed(1).pipe(
