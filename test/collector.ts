@@ -8,9 +8,10 @@ type Env = Readonly<Record<string, string>>;
 /** Runs `program` under the layer a service configures with `env`, to its exit. */
 export const configured = <A, E>(env: Env, program: Effect.Effect<A, E>) => {
   const provider = ConfigProvider.layer(ConfigProvider.fromUnknown(env));
-  const layer = Telemetry.layer({ serviceName: "shop" }).pipe(
-    Layer.provide(provider),
-  );
+  const layer = Telemetry.layer({
+    serviceName: "shop",
+    resourceAttributes: { "aws.ecs.task.family": "shop-prod" },
+  }).pipe(Layer.provide(provider));
   return Effect.runPromiseExit(program.pipe(Effect.provide(layer)));
 };
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Clock, Deferred, Effect, Exit, Fiber } from "effect";
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber } from "effect";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import * as WideEvent from "../src/index.ts";
@@ -191,6 +191,24 @@ describe("failures one after another", () => {
       ),
     );
     expect(lines).toMatchObject([{ sqlstate: "57014" }]);
+  });
+
+  test("an ending keeps its own word for the outcome and its own time", async () => {
+    const { lines, spans } = await run(
+      Effect.void.pipe(
+        WideEvent.recorded("queue.outcome", {}, () => ({
+          outcome: "superseded",
+          level: "Warn",
+          message: "queue superseded",
+          duration: Duration.millis(250),
+        })),
+        Effect.withSpan("queue"),
+      ),
+    );
+    expect(lines).toMatchObject([
+      { level: "WARN", outcome: "superseded", duration_ms: 250 },
+    ]);
+    expect(spans[0]?.attributes.get("outcome")).toBe("superseded");
   });
 
   test("an ending that breaks does not change how the unit ended", async () => {

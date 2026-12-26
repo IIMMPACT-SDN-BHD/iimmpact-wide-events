@@ -139,10 +139,13 @@ const LOG_ONLY: ReadonlySet<string> = new Set([
 
 /** What a unit's end adds to its event, and whether the event is worth a line. */
 export interface Ending {
-  readonly outcome: Outcome;
+  /** An `Outcome`, or the word a service's alerts and runbooks already read. */
+  readonly outcome: Outcome | (string & {});
   readonly level: "Info" | Gravity;
   readonly message: string;
   readonly fields?: Fields;
+  /** How long it took, when what the unit did last, such as recording its end, is not its time. */
+  readonly duration?: Duration.Duration;
   readonly written?: boolean;
 }
 
@@ -167,7 +170,7 @@ const write = (
     ...counts,
     ...ended.fields,
     outcome: ended.outcome,
-    duration_ms: Math.round(Duration.toMillis(duration)),
+    duration_ms: Math.round(Duration.toMillis(ended.duration ?? duration)),
   };
   const line = new WideEvent(ended.message, all);
   return Effect.annotateCurrentSpan(

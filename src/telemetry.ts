@@ -33,6 +33,8 @@ import {
 export interface TelemetryOptions {
   /** The service's name when `OTEL_SERVICE_NAME` is not set. */
   readonly serviceName: string;
+  /** What else every span and metric says of the process, such as the task it runs in. */
+  readonly resourceAttributes?: Readonly<Record<string, string>>;
   readonly exportInterval?: Duration.Input;
   readonly shutdownTimeout?: Duration.Input;
   readonly requestTimeout?: Duration.Input;
@@ -207,6 +209,7 @@ export const layer = (options: TelemetryOptions) =>
         serviceName: resource.serviceName,
         serviceVersion: resource.serviceVersion,
         attributes: {
+          ...options.resourceAttributes,
           "deployment.environment": resource.deploymentEnvironment,
           "deployment.environment.name": resource.deploymentEnvironment,
           "service.instance.id": resource.serviceInstanceId,
