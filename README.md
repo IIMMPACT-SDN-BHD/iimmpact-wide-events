@@ -50,7 +50,7 @@ const submit = (order: Order) =>
 | `gaveUp(message, fields, cause)`  | `failed`, for a step nothing tries again: the event is an error.                                                                                                                                                      |
 | `recorded(event, fields, ending)` | The primitive under all of these, when the ending needs its own rules.                                                                                                                                                |
 
-Every event has `event`, `outcome` (`ok`, `refused`, `failed` or `interrupted`) and `duration_ms`. A service whose alerts already read other words for its endings keeps them through `recorded`. Name events `<thing>.<action>` and fields in snake_case. Put the domain's own answer in `result`.
+Every event has `event`, `outcome` (`ok`, `refused`, `failed` or `interrupted`) and `duration_ms`. A service whose alerts already read other words for its endings keeps them through `recorded`. What only the line may say, such as a masked request body, goes in its ending's `lineFields`, which the span does not get. Name events `<thing>.<action>` and fields in snake_case. Put the domain's own answer in `result`.
 
 Two kinds of name are lost on the way to a reader. The container log driver writes its own `source` over yours, so say where an answer came from in another name, such as `answered_from`. The SigNoz MCP server hides the value of any field named after a credential: a `token`, `session`, `secret`, `password` or `auth`.
 

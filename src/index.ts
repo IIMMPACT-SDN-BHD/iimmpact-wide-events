@@ -144,6 +144,8 @@ export interface Ending {
   readonly level: "Info" | Gravity;
   readonly message: string;
   readonly fields?: Fields;
+  /** What only its line says, too long or too personal for a span: a masked request body, a phone number. */
+  readonly lineFields?: Fields;
   /** How long it took, when what the unit did last, such as recording its end, is not its time. */
   readonly duration?: Duration.Duration;
   readonly written?: boolean;
@@ -172,9 +174,9 @@ const write = (
     outcome: ended.outcome,
     duration_ms: Math.round(Duration.toMillis(ended.duration ?? duration)),
   };
-  const line = new WideEvent(ended.message, all);
+  const line = new WideEvent(ended.message, { ...ended.lineFields, ...all });
   return Effect.annotateCurrentSpan(
-    Record.filter(line.fields, (_, name) => !LOG_ONLY.has(name)),
+    Record.filter(all, (value, name) => value != null && !LOG_ONLY.has(name)),
   ).pipe(Effect.andThen(Effect.logWithLevel(ended.level)(line)));
 };
 
