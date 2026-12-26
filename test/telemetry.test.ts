@@ -1,6 +1,6 @@
 // The layer as a service runs it: the bytes it writes to stdout and posts to a collector.
 import { expect, mock, spyOn, test } from "bun:test";
-import { Cause, Effect, Exit, Layer, Schema, Tracer } from "effect";
+import { Cause, Effect, Exit, Layer, Metric, Schema, Tracer } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { SqlError } from "effect/sql";
 import * as WideEvent from "../src/index.ts";
@@ -170,6 +170,19 @@ test("a request's query, credentials and headers are on no span", async () => {
   expect(traces).not.toContain("pa55word");
   expect(traces).not.toContain("60199887766");
   expect(traces).not.toContain("x-session");
+});
+
+test("every span and metric says what the service adds of its process", async () => {
+  const { traces, metrics } = await shipped(
+    Effect.void.pipe(
+      WideEvent.job("order.pay", {}),
+      Effect.andThen(Metric.update(Metric.counter("orders"), 1)),
+    ),
+  );
+  for (const posted of [traces, metrics]) {
+    expect(posted).toContain('"aws.ecs.task.family"');
+    expect(posted).toContain('"deployment.environment"');
+  }
 });
 
 test("what a collector answers is not repeated", async () => {
