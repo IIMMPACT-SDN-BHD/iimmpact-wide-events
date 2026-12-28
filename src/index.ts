@@ -49,20 +49,25 @@ const Current = Context.Reference<Option.Option<Ref.Ref<Unit>>>(
   { defaultValue: Option.none },
 );
 
-const patched = (unit: Unit, patch: Partial<Unit>): Unit => ({
+const patched = (unit: Unit, patch: Partial<Unit>, worked: boolean): Unit => ({
   ...unit,
   ...patch,
-  worked: true,
+  worked: worked || unit.worked,
 });
 
-/** Changes the current unit, unless there is none or it has ended; answers whether it did. */
-const change = (patch: (unit: Unit) => Partial<Unit>) =>
+/**
+ * Changes the current unit, unless there is none or it has ended; answers whether it did. What a unit did, unlike what
+ * it found, makes it worth a line (`worked`).
+ */
+const change = (patch: (unit: Unit) => Partial<Unit>, worked = true) =>
   Effect.service(Current).pipe(
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.succeed(false),
         onSome: Ref.modify((unit) =>
-          unit.ended ? [false, unit] : [true, patched(unit, patch(unit))],
+          unit.ended
+            ? [false, unit]
+            : [true, patched(unit, patch(unit), worked)],
         ),
       }),
     ),
@@ -75,16 +80,32 @@ const add = (fields: Fields) =>
 /** Adds `fields` to the current unit's event; nothing outside one. */
 export const set = (fields: Fields) => add(fields).pipe(Effect.asVoid);
 
+/**
+ * What the current unit found as it was before, such as a check that still waits for its source: fields of its event
+ * that do not make an idle pass worth a line. The line a quiet loop writes once an hour has them.
+ */
+export const state = (fields: Fields) =>
+  change((unit) => ({ fields: { ...unit.fields, ...fields } }), false).pipe(
+    Effect.asVoid,
+  );
+
+const counted = (counts: Unit["counts"], name: string, by: number) => ({
+  ...counts,
+  [name]: (counts[name] ?? 0) + by,
+});
+
 /** Adds `by` to the current unit's counter `name`; zero leaves an idle pass idle. */
 export const count = (name: string, by = 1) =>
   by === 0
     ? Effect.void
     : change(({ counts }) => ({
-        counts: { ...counts, [name]: (counts[name] ?? 0) + by },
+        counts: counted(counts, name, by),
       })).pipe(Effect.asVoid);
 
 const graver = (known: Option.Option<Gravity>, next: Gravity) =>
   Option.some(Option.contains(known, "Error") ? "Error" : next);
+
+const FAILED_STEPS = "failed_steps";
 
 const noted =
   (level: Gravity) =>
@@ -99,7 +120,17 @@ const noted =
       const all = { ...known, ...fields };
       const gravity = Cause.hasDies(cause) ? "Error" : level;
       const recorded = yield* change((unit) => ({
-        fields: { ...unit.fields, ...all, error_message: message },
+        fields: {
+          ...unit.fields,
+          ...all,
+          ...(FAILED_STEPS in unit.counts && {
+            first_error_message:
+              unit.fields["first_error_message"] ??
+              unit.fields["error_message"],
+          }),
+          error_message: message,
+        },
+        counts: counted(unit.counts, FAILED_STEPS, 1),
         degraded: graver(unit.degraded, gravity),
       }));
       if (!recorded)
@@ -110,7 +141,8 @@ const noted =
 
 /**
  * A step that failed while its unit goes on, with what a log may say of `cause` (`failureFields`): `message`, fixed
- * wording, is the event's `error_message`. Outside a unit, or in work that outlives one, it is a line of its own.
+ * wording, is the event's `error_message`. `failed_steps` counts them, and when there are more the event also keeps the
+ * `first_error_message`, which is often the cause of the rest. Outside a unit, or in work that outlives one, it is a line of its own.
  */
 export const failed = noted("Warn");
 
@@ -335,7 +367,44 @@ export const PASS = "loop.pass";
 /** A pass that took this long is told of though it found nothing to do, and with every step it took. */
 export const SLOW_PASS = Duration.seconds(10);
 
+/** A loop with nothing to tell still writes a line this often, so one without a line has stopped. */
+export const QUIET_FOR_AT_MOST = Duration.hours(1);
+
+/** When each loop of this process last wrote a line, and how many idle passes it has made since. */
+export interface Quiet {
+  readonly since: bigint;
+  readonly passes: number;
+}
+
+/** The loops of this process. A test gives its own (`testing.ts`). */
+export const QuietLoops = Context.Reference<Map<string, Quiet>>(
+  "@iimmpact-sdn-bhd/wide-events/QuietLoops",
+  { defaultValue: () => new Map() },
+);
+
+/** Whether the pass that ends at `now` writes its line: one that is not idle does, and so does an idle one when due. */
+const telling = (
+  loops: Map<string, Quiet>,
+  loop: string,
+  now: bigint,
+  idle: boolean,
+): Pick<Ending, "fields" | "written"> => {
+  const quiet = loops.get(loop);
+  const passes = (quiet?.passes ?? 0) + (idle ? 1 : 0);
+  const due =
+    quiet === undefined ||
+    now - quiet.since >= Duration.toNanosUnsafe(QUIET_FOR_AT_MOST);
+  if (idle && !due) {
+    loops.set(loop, { since: quiet.since, passes });
+    return { written: false };
+  }
+  loops.set(loop, { since: now, passes: 0 });
+  return { written: true, fields: passes > 0 ? { idle_passes: passes } : {} };
+};
+
 const endOfPass = <A, E>(
+  loops: Map<string, Quiet>,
+  now: bigint,
   loop: string,
   exit: Exit.Exit<A, E>,
   unit: Ended,
@@ -345,17 +414,25 @@ const endOfPass = <A, E>(
     !unit.worked &&
     ending.outcome !== "failed" &&
     Duration.isLessThan(unit.duration, SLOW_PASS);
-  return { ...ending, written: !idle };
+  const told = telling(loops, loop, now, idle);
+  return { ...ending, ...told, fields: { ...told.fields, ...ending.fields } };
 };
 
 /**
- * One pass of loop `loop`: an idle one, that recorded nothing and ended well, leaves no line and no trace. One that did
- * something and ended well is its line and one span.
+ * One pass of loop `loop`. An idle one, that recorded nothing and ended well, leaves no line and no trace, but for the
+ * loop's first and then one an hour: `idle_passes` counts those since its last line. A loop without a line for longer
+ * than an hour and its own interval is therefore not running. A pass that did something and ended well is its line and
+ * one span.
  */
 export const pass =
   (loop: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      recorded(PASS, { loop }, (exit, unit) => endOfPass(loop, exit, unit)),
-      repeated(`Loop.${loop}`),
-    );
+    Effect.gen(function* () {
+      const loops = yield* Effect.service(QuietLoops);
+      const clock = yield* Clock.Clock;
+      return yield* effect.pipe(
+        recorded(PASS, { loop }, (exit, unit) =>
+          endOfPass(loops, clock.monotonicTimeNanosUnsafe(), loop, exit, unit),
+        ),
+      );
+    }).pipe(repeated(`Loop.${loop}`));

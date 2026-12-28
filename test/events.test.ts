@@ -167,7 +167,13 @@ describe("failures one after another", () => {
       }).pipe(WideEvent.job("order.sync", {})),
     );
     expect(lines).toMatchObject([
-      { error_type: "Next", error_message: "next", step: 1 },
+      {
+        error_type: "Next",
+        error_message: "next",
+        first_error_message: "first",
+        failed_steps: 2,
+        step: 1,
+      },
     ]);
     expect(lines[0]).not.toHaveProperty("error_reason");
     expect(lines[0]).not.toHaveProperty("error_operation");
@@ -278,14 +284,61 @@ describe("loop passes", () => {
       ),
     );
 
-  test("an idle pass leaves no line and no trace", async () => {
+  /** The line and the span an idle loop starts with, to say that it runs. */
+  const running = {
+    lines: [{ event: "loop.pass", loop: "reservations", idle_passes: 1 }],
+    spans: ["Loop.reservations"],
+  };
+  const names = (spans: ReadonlyArray<{ readonly name: string }>) =>
+    spans.map(({ name }) => name);
+
+  test("an idle loop says once that it runs, without its steps, and then nothing", async () => {
     let passes = 0;
     const { lines, spans } = await looped(
       Effect.sync(() => (passes += 1)).pipe(Effect.withSpan("sql.execute")),
     );
     expect(passes).toBeGreaterThan(1);
-    expect(lines).toEqual([]);
-    expect(spans).toEqual([]);
+    expect(lines).toMatchObject(running.lines);
+    expect(lines.length).toBe(1);
+    expect(names(spans)).toEqual(running.spans);
+  });
+
+  test("an idle loop writes a line an hour, with what it found unchanged", async () => {
+    const waiting = WideEvent.state({ waits_for: "statement" });
+    const { lines } = await run(
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make();
+        const after = Effect.fn("after")(function* (
+          minutes: number,
+          found: Effect.Effect<void>,
+        ) {
+          yield* clock.adjust(Duration.minutes(minutes));
+          yield* found.pipe(
+            WideEvent.pass("reservations"),
+            Effect.provideService(Clock.Clock, clock),
+          );
+        });
+        yield* after(0, waiting);
+        yield* after(20, waiting);
+        yield* after(20, waiting);
+        yield* after(20, waiting);
+        yield* after(20, WideEvent.set({ sold: 1 }));
+        yield* after(50, waiting);
+        yield* after(20, waiting);
+      }).pipe(Effect.scoped),
+    );
+    expect(
+      lines.map(({ idle_passes, waits_for, sold }) => ({
+        idle_passes,
+        waits_for,
+        sold,
+      })),
+    ).toEqual([
+      { idle_passes: 1, waits_for: "statement", sold: undefined },
+      { idle_passes: 3, waits_for: "statement", sold: undefined },
+      { idle_passes: undefined, waits_for: undefined, sold: 1 },
+      { idle_passes: 2, waits_for: "statement", sold: undefined },
+    ]);
   });
 
   test("a pass that did something and went well is one line and one span", async () => {
@@ -343,7 +396,7 @@ describe("loop passes", () => {
       Effect.withSpan("step"),
       Effect.repeat({ times: 1200 }),
     );
-    expect((await looped(steps)).spans).toEqual([]);
+    expect(names((await looped(steps)).spans)).toEqual(running.spans);
     const late = WideEvent.failed("late");
     const { spans } = await looped(steps.pipe(Effect.andThen(late)));
     expect(spans.length).toBe(3 * 1001);
@@ -372,8 +425,8 @@ describe("loop passes", () => {
         Effect.catch(() => Effect.void),
       ),
     );
-    expect(lines).toEqual([]);
-    expect(spans).toEqual([]);
+    expect(lines).toMatchObject(running.lines);
+    expect(names(spans)).toEqual(running.spans);
   });
 
   test("a pass whose job did something is exported whole, the job's line naming the loop", async () => {
@@ -387,10 +440,8 @@ describe("loop passes", () => {
       Effect.void.pipe(Effect.withSpan("sql.execute"), Effect.andThen(once)),
     );
     expect(lines).toMatchObject([
-      {
-        event: "stock.release",
-        loop: "reservations",
-      },
+      ...running.lines,
+      { event: "stock.release", loop: "reservations" },
     ]);
     expect(new Set(spans.map(({ name }) => name))).toEqual(
       new Set(["Loop.reservations", "stock.release", "sql.execute"]),
@@ -440,13 +491,16 @@ describe("loop passes", () => {
 
   test("what outlives an idle pass is exported with all it hangs from, if it has something to tell", async () => {
     const whole = ["Loop.deliveries", "late", "step"];
-    expect((await outlived(Effect.void)).names).toEqual([]);
+    expect((await outlived(Effect.void)).names).toEqual(["Loop.deliveries"]);
     expect((await outlived(Effect.fail("late"))).names).toEqual(whole);
     const told = await outlived(WideEvent.failed("too late"));
-    expect(told.lines).toMatchObject([{ message: "too late" }]);
+    expect(told.lines.at(-1)).toMatchObject({ message: "too late" });
     expect(told.names).toEqual(whole);
     const remarked = await outlived(WideEvent.remarked("odd", { odd: true }));
-    expect(remarked.lines).toMatchObject([{ message: "odd", odd: true }]);
+    expect(remarked.lines.at(-1)).toMatchObject({
+      message: "odd",
+      odd: true,
+    });
     expect(whole.filter((name) => !remarked.names.includes(name))).toEqual([]);
   });
 
