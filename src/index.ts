@@ -141,7 +141,7 @@ const noted =
 
 /**
  * A step that failed while its unit goes on, with what a log may say of `cause` (`failureFields`): `message`, fixed
- * wording, is the event's `error_message`. `failed_steps` counts them, and when there are more the event also keeps the
+ * wording, is the event's `error_message`. When several fail the event also has `failed_steps`, how many, and
  * `first_error_message`, which is often the cause of the rest. Outside a unit, or in work that outlives one, it is a line of its own.
  */
 export const failed = noted("Warn");
@@ -197,7 +197,11 @@ const write = (
   duration: Duration.Duration,
   ended: Ending,
 ) => {
-  const counts = Record.map(unit.counts, Math.round);
+  // One failed step is told by its own fields; the count is of several.
+  const counts = Record.filter(
+    Record.map(unit.counts, Math.round),
+    (total, name) => name !== FAILED_STEPS || total > 1,
+  );
   const all = {
     event,
     ...unit.fields,

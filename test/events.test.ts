@@ -179,6 +179,15 @@ describe("failures one after another", () => {
     expect(lines[0]).not.toHaveProperty("error_operation");
   });
 
+  test("one alone is not counted", async () => {
+    const { lines } = await run(
+      WideEvent.failed("only").pipe(WideEvent.job("order.sync", {})),
+    );
+    expect(lines).toMatchObject([{ error_message: "only" }]);
+    expect(lines[0]).not.toHaveProperty("failed_steps");
+    expect(lines[0]).not.toHaveProperty("first_error_message");
+  });
+
   test("one told without a cause leaves nothing of the one before", async () => {
     const { lines } = await run(
       Effect.gen(function* () {
