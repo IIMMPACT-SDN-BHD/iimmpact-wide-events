@@ -1,5 +1,6 @@
 // What a program logs and which of its spans it exports, as the telemetry layer writes and samples them.
 import { Effect, Layer, Logger, Predicate, Schema, Tracer } from "effect";
+import { type Quiet, QuietLoops } from "./index.ts";
 import { exportedTracer, lineLogger, spanLogger } from "./pipeline.ts";
 
 const Line = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
@@ -26,7 +27,8 @@ export const observed = () => {
       return span;
     },
   });
-  const layer = Layer.merge(
+  const layer = Layer.mergeAll(
+    Layer.succeed(QuietLoops, new Map<string, Quiet>()),
     Logger.layer([
       Logger.make((options) => {
         const line = parse(format.log(options));
